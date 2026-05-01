@@ -1,0 +1,472 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>音声波形描画</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            margin: 10px;
+            padding: 10px;
+            background: linear-gradient(135deg, #a8edea 0%, #fed6e3 100%);
+            color: #2d3436;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+        }
+        .container {
+            background: rgba(255, 255, 255, 0.8);
+            backdrop-filter: blur(10px);
+            border-radius: 15px;
+            padding: 20px;
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.1);
+            max-width: 900px;
+            width: 100%;
+            text-align: center;
+        }
+        h1 {
+            margin-bottom: 20px;
+            font-size: 2.2em;
+            text-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+            color: #0984e3;
+        }
+        .file-input-container {
+            margin: 15px 0;
+            border: 2px dashed #74b9ff;
+            border-radius: 10px;
+            padding: 15px;
+            transition: all 0.3s ease;
+            cursor: pointer;
+        }
+        .file-input-container:hover {
+            background: rgba(116, 185, 255, 0.1);
+            border-color: #0984e3;
+        }
+        input[type="file"] {
+            display: none;
+        }
+        .file-label {
+            color: #0984e3;
+            font-size: 1.2em;
+            cursor: pointer;
+        }
+        .controls {
+            margin: 15px 0;
+            display: flex;
+            justify-content: center;
+            gap: 15px;
+        }
+        button {
+            background: linear-gradient(45deg, #74b9ff, #0984e3);
+            border: none;
+            color: white;
+            padding: 12px 24px;
+            font-size: 1em;
+            border-radius: 25px;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            box-shadow: 0 4px 15px rgba(0, 0, 0, 0.1);
+        }
+        button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 6px 20px rgba(0, 0, 0, 0.15);
+        }
+        button:active {
+            transform: translateY(0);
+        }
+        canvas {
+            border-radius: 10px;
+            box-shadow: 0 4px 15px rgba(0, 0, 0, 0.1);
+            margin-top: 15px;
+            background: rgba(116, 185, 255, 0.05);
+            width: 100%;
+            max-width: 1200px;
+            height: 150px;
+        }
+        .spinner {
+            border: 4px solid rgba(116, 185, 255, 0.3);
+            border-top: 4px solid #0984e3;
+            border-radius: 50%;
+            width: 40px;
+            height: 40px;
+            animation: spin 1s linear infinite;
+            margin: 20px auto;
+            display: none;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        @media (max-width: 600px) {
+            .container {
+                padding: 20px;
+            }
+            h1 {
+                font-size: 2em;
+            }
+            canvas {
+                width: 100%;
+                height: auto;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>音声波形描画</h1>
+        <div class="file-input-container">
+            <input type="file" id="audioFile" accept="audio/*">
+            <label for="audioFile" class="file-label">音声ファイルを選択またはドラッグ&ドロップ</label>
+        </div>
+        <div class="controls">
+            <button id="playButton">▶ 再生</button>
+            <button id="pauseButton">⏸ 停止</button>
+        </div>
+        <div class="controls">
+            <button id="setStartButton">切り出し開始位置設定</button>
+            <button id="setEndButton">切り出し終了位置設定</button>
+            <button id="trimButton">切り出し</button>
+        </div>
+        <div id="spinner" class="spinner"></div>
+        <audio id="audioElement" controls style="display: none;"></audio>
+        <canvas id="waveformCanvas" height="150"></canvas>
+    </div>
+
+    <script>
+        const audioFileInput = document.getElementById('audioFile');
+        const canvas = document.getElementById('waveformCanvas');
+        const ctx = canvas.getContext('2d');
+        const audioElement = document.getElementById('audioElement');
+        const playButton = document.getElementById('playButton');
+        const pauseButton = document.getElementById('pauseButton');
+        const setStartButton = document.getElementById('setStartButton');
+        const setEndButton = document.getElementById('setEndButton');
+        const trimButton = document.getElementById('trimButton');
+        const spinner = document.getElementById('spinner');
+        const fileInputContainer = document.querySelector('.file-input-container');
+        let audioBuffer = null;
+        let animationId = null;
+        let startTime = null;
+        let endTime = null;
+
+        // Canvasの高解像度設定
+        const devicePixelRatio = window.devicePixelRatio || 1;
+        canvas.width = canvas.clientWidth * devicePixelRatio;
+        canvas.height = 150 * devicePixelRatio;
+        canvas.style.width = canvas.clientWidth + 'px';
+        canvas.style.height = '150px';
+        ctx.scale(devicePixelRatio, devicePixelRatio);
+
+        // ドラッグ&ドロップ機能
+        fileInputContainer.addEventListener('dragover', function(e) {
+            e.preventDefault();
+            fileInputContainer.style.background = 'rgba(255, 255, 255, 0.2)';
+        });
+
+        fileInputContainer.addEventListener('dragleave', function(e) {
+            e.preventDefault();
+            fileInputContainer.style.background = '';
+        });
+
+        fileInputContainer.addEventListener('drop', function(e) {
+            e.preventDefault();
+            fileInputContainer.style.background = '';
+            const files = e.dataTransfer.files;
+            if (files.length > 0) {
+                audioFileInput.files = files;
+                audioFileInput.dispatchEvent(new Event('change'));
+            }
+        });
+
+        audioFileInput.addEventListener('change', function(event) {
+            const file = event.target.files[0];
+            if (file) {
+                spinner.style.display = 'block';
+                // 音声要素に直接ファイルを設定
+                audioElement.src = URL.createObjectURL(file);
+                const reader = new FileReader();
+                reader.onload = function(e) {
+                    const arrayBuffer = e.target.result;
+                    const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+                    audioContext.decodeAudioData(arrayBuffer, function(buffer) {
+                        audioBuffer = buffer;
+                        drawWaveform(buffer);
+                    });
+                };
+                reader.readAsArrayBuffer(file);
+            }
+        });
+
+        playButton.addEventListener('click', function() {
+            if (audioElement.src) {
+                audioElement.play();
+            }
+        });
+
+        pauseButton.addEventListener('click', function() {
+            audioElement.pause();
+        });
+
+        setStartButton.addEventListener('click', function() {
+            startTime = audioElement.currentTime;
+            alert(`切り出し開始位置を設定: ${startTime.toFixed(2)}秒`);
+            if (audioBuffer) drawWaveformWithLine(audioBuffer);
+        });
+
+        setEndButton.addEventListener('click', function() {
+            endTime = audioElement.currentTime;
+            alert(`切り出し終了位置を設定: ${endTime.toFixed(2)}秒`);
+            if (audioBuffer) drawWaveformWithLine(audioBuffer);
+        });
+
+        trimButton.addEventListener('click', function() {
+            if (startTime !== null && endTime !== null && audioBuffer) {
+                trimAudio(audioBuffer, startTime, endTime);
+            } else {
+                alert('開始地点と終了地点を設定してください。');
+            }
+        });
+
+        canvas.addEventListener('click', function(event) {
+            if (audioBuffer) {
+                const rect = canvas.getBoundingClientRect();
+                const x = (event.clientX - rect.left) * devicePixelRatio;
+                const duration = audioBuffer.duration;
+                const time = (x / canvas.width) * duration;
+                audioElement.currentTime = time;
+                // クリック後に線を即座に更新
+                drawWaveformWithLine(audioBuffer);
+            }
+        });
+
+        audioElement.addEventListener('play', function() {
+            startDrawingLine();
+        });
+
+        audioElement.addEventListener('pause', function() {
+            stopDrawingLine();
+        });
+
+        audioElement.addEventListener('ended', function() {
+            stopDrawingLine();
+        });
+
+        function startDrawingLine() {
+            if (animationId) cancelAnimationFrame(animationId);
+            function draw() {
+                if (audioBuffer && !audioElement.paused) {
+                    drawWaveformWithLine(audioBuffer);
+                    animationId = requestAnimationFrame(draw);
+                }
+            }
+            draw();
+        }
+
+        function stopDrawingLine() {
+            if (animationId) {
+                cancelAnimationFrame(animationId);
+                animationId = null;
+            }
+            // 停止時に波形と現在の再生位置の線・テキストを表示
+            if (audioBuffer) {
+                drawWaveformWithLine(audioBuffer);
+            }
+        }
+
+        function drawWaveform(buffer) {
+            const channelData = buffer.getChannelData(0); // 最初のチャンネルを使用
+            const width = canvas.width / devicePixelRatio;
+            const height = canvas.height / devicePixelRatio;
+            const step = Math.ceil(channelData.length / width);
+            const amp = height / 2;
+
+            ctx.clearRect(0, 0, width, height);
+            ctx.beginPath();
+            ctx.moveTo(0, amp);
+
+            for (let i = 0; i < width; i++) {
+                let min = 1.0;
+                let max = -1.0;
+                for (let j = 0; j < step; j++) {
+                    const datum = channelData[(i * step) + j];
+                    if (datum < min) min = datum;
+                    if (datum > max) max = datum;
+                }
+                ctx.lineTo(i, (1 + min) * amp);
+                ctx.lineTo(i, (1 + max) * amp);
+            }
+
+            ctx.strokeStyle = '#0984e3';
+            ctx.stroke();
+
+            // 描画完了後にスピナーを非表示
+            spinner.style.display = 'none';
+        }
+
+        function drawWaveformWithLine(buffer) {
+            const channelData = buffer.getChannelData(0); // 最初のチャンネルを使用
+            const width = canvas.width / devicePixelRatio;
+            const height = canvas.height / devicePixelRatio;
+            const step = Math.ceil(channelData.length / width);
+            const amp = height / 2;
+            const duration = buffer.duration; // durationを先に定義
+
+            ctx.clearRect(0, 0, width, height);
+            ctx.beginPath();
+            ctx.moveTo(0, amp);
+
+            for (let i = 0; i < width; i++) {
+                let min = 1.0;
+                let max = -1.0;
+                for (let j = 0; j < step; j++) {
+                    const datum = channelData[(i * step) + j];
+                    if (datum < min) min = datum;
+                    if (datum > max) max = datum;
+                }
+                ctx.lineTo(i, (1 + min) * amp);
+                ctx.lineTo(i, (1 + max) * amp);
+            }
+
+            ctx.strokeStyle = '#0984e3';
+            ctx.stroke();
+
+            // 切り出し開始位置の縦線を描画
+            if (startTime !== null) {
+                const startX = (startTime / duration) * width;
+                ctx.beginPath();
+                ctx.moveTo(startX, 0);
+                ctx.lineTo(startX, height);
+                ctx.strokeStyle = '#00ff00'; // 緑
+                ctx.lineWidth = 2;
+                ctx.stroke();
+                // テキストを描画
+                const startMinutes = Math.floor(startTime / 60);
+                const startSeconds = (startTime % 60).toFixed(2);
+                const startText = `開始: ${startMinutes}:${startSeconds}`;
+                ctx.fillStyle = '#00ff00';
+                ctx.font = '12px Arial';
+                const startTextX = startX > width - 80 ? startX - 80 : startX + 5;
+                ctx.fillText(startText, startTextX, 15);
+            }
+
+            // 切り出し終了位置の縦線を描画
+            if (endTime !== null) {
+                const endX = (endTime / duration) * width;
+                ctx.beginPath();
+                ctx.moveTo(endX, 0);
+                ctx.lineTo(endX, height);
+                ctx.strokeStyle = '#ff0000'; // 赤
+                ctx.lineWidth = 2;
+                ctx.stroke();
+                // テキストを描画
+                const endMinutes = Math.floor(endTime / 60);
+                const endSeconds = (endTime % 60).toFixed(2);
+                const endText = `終了: ${endMinutes}:${endSeconds}`;
+                ctx.fillStyle = '#ff0000';
+                ctx.font = '12px Arial';
+                const endTextX = endX > width - 80 ? endX - 80 : endX + 5;
+                ctx.fillText(endText, endTextX, 35);
+            }
+
+            // 再生位置の縦線を描画
+            const currentTime = audioElement.currentTime;
+            const x = (currentTime / duration) * width;
+            ctx.beginPath();
+            ctx.moveTo(x, 0);
+            ctx.lineTo(x, height);
+            ctx.strokeStyle = '#0000ff'; // 青
+            ctx.lineWidth = 2;
+            ctx.stroke();
+            ctx.lineWidth = 1; // リセット
+
+            // 再生位置のテキストを描画
+            const minutes = Math.floor(currentTime / 60);
+            const seconds = (currentTime % 60).toFixed(2);
+            const timeText = `${minutes}:${seconds}`;
+            ctx.fillStyle = '#0984e3';
+            ctx.font = '14px Arial';
+            const textX = x > width - 60 ? x - 60 : x + 5; // 右端に近い場合は左側
+            ctx.fillText(timeText, textX, 20);
+        }
+
+        function trimAudio(buffer, start, end) {
+            const sampleRate = buffer.sampleRate;
+            const channels = buffer.numberOfChannels;
+            const startSample = Math.floor(start * sampleRate);
+            const endSample = Math.floor(end * sampleRate);
+            const length = endSample - startSample;
+
+            const trimmedBuffer = new AudioBuffer({ length, numberOfChannels: channels, sampleRate });
+
+            for (let channel = 0; channel < channels; channel++) {
+                const originalData = buffer.getChannelData(channel);
+                const trimmedData = trimmedBuffer.getChannelData(channel);
+                for (let i = 0; i < length; i++) {
+                    trimmedData[i] = originalData[startSample + i];
+                }
+            }
+
+            // WAVに変換してダウンロード
+            const wavBlob = bufferToWave(trimmedBuffer);
+            const url = URL.createObjectURL(wavBlob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'trimmed_audio.wav';
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+        }
+
+        function bufferToWave(buffer) {
+            const length = buffer.length;
+            const numberOfChannels = buffer.numberOfChannels;
+            const sampleRate = buffer.sampleRate;
+            const bytesPerSample = 2; // 16-bit
+            const blockAlign = numberOfChannels * bytesPerSample;
+            const byteRate = sampleRate * blockAlign;
+            const dataSize = length * blockAlign;
+            const bufferSize = 44 + dataSize;
+
+            const arrayBuffer = new ArrayBuffer(bufferSize);
+            const view = new DataView(arrayBuffer);
+
+            // WAVヘッダー
+            const writeString = (offset, string) => {
+                for (let i = 0; i < string.length; i++) {
+                    view.setUint8(offset + i, string.charCodeAt(i));
+                }
+            };
+
+            writeString(0, 'RIFF');
+            view.setUint32(4, bufferSize - 8, true);
+            writeString(8, 'WAVE');
+            writeString(12, 'fmt ');
+            view.setUint32(16, 16, true);
+            view.setUint16(20, 1, true); // PCM
+            view.setUint16(22, numberOfChannels, true);
+            view.setUint32(24, sampleRate, true);
+            view.setUint32(28, byteRate, true);
+            view.setUint16(32, blockAlign, true);
+            view.setUint16(34, 16, true); // bits per sample
+            writeString(36, 'data');
+            view.setUint32(40, dataSize, true);
+
+            // データ
+            let offset = 44;
+            for (let i = 0; i < length; i++) {
+                for (let channel = 0; channel < numberOfChannels; channel++) {
+                    const sample = Math.max(-1, Math.min(1, buffer.getChannelData(channel)[i]));
+                    view.setInt16(offset, sample * 0x7FFF, true);
+                    offset += 2;
+                }
+            }
+
+            return new Blob([arrayBuffer], { type: 'audio/wav' });
+        }
+    </script>
+</body>
+</html>
